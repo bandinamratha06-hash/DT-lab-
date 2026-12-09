@@ -1,0 +1,469 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Face Expression Detector</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: Arial, sans-serif;
+}
+
+body {
+    background: #101323;
+    color: white;
+    min-height: 100vh;
+}
+
+header {
+    text-align: center;
+    padding: 25px;
+    background: #191e36;
+}
+
+header h1 {
+    color: #8b9cff;
+    margin-bottom: 8px;
+}
+
+header p {
+    color: #aaa;
+}
+
+.container {
+    max-width: 1000px;
+    margin: 35px auto;
+    padding: 20px;
+    display: grid;
+    grid-template-columns: 1.5fr 1fr;
+    gap: 25px;
+}
+
+.camera-box, .result-box {
+    background: #1b2039;
+    border-radius: 15px;
+    padding: 20px;
+    border: 1px solid #343b60;
+}
+
+.camera-box h2, .result-box h2 {
+    margin-bottom: 18px;
+    color: #a9b5ff;
+}
+
+.video-container {
+    width: 100%;
+    position: relative;
+    background: #080b15;
+    border-radius: 12px;
+    overflow: hidden;
+    aspect-ratio: 4 / 3;
+}
+
+video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+.status {
+    text-align: center;
+    margin: 15px 0;
+    color: #aaa;
+}
+
+button {
+    padding: 12px 20px;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: bold;
+    margin: 5px;
+}
+
+.start {
+    background: #687cff;
+    color: white;
+}
+
+.stop {
+    background: #e74c65;
+    color: white;
+}
+
+button:hover {
+    opacity: 0.85;
+}
+
+.expression {
+    background: #292f50;
+    padding: 25px;
+    border-radius: 12px;
+    text-align: center;
+    margin-bottom: 20px;
+}
+
+.emoji {
+    font-size: 55px;
+    margin-bottom: 12px;
+}
+
+.expression h3 {
+    color: #9eacff;
+    font-size: 25px;
+}
+
+.confidence {
+    margin-top: 15px;
+    color: #bbb;
+}
+
+.bar-bg {
+    width: 100%;
+    height: 10px;
+    background: #101323;
+    border-radius: 10px;
+    margin-top: 12px;
+    overflow: hidden;
+}
+
+.bar {
+    height: 100%;
+    width: 0%;
+    background: #7c8cff;
+    transition: width 0.2s;
+}
+
+.info {
+    color: #aaa;
+    font-size: 13px;
+    line-height: 1.7;
+    margin-top: 20px;
+}
+
+footer {
+    text-align: center;
+    padding: 20px;
+    color: #777;
+}
+
+@media(max-width: 700px) {
+    .container {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>AI Face Expression Detector</h1>
+    <p>Real-Time Facial Expression Detection using MediaPipe</p>
+</header>
+
+<div class="container">
+
+    <div class="camera-box">
+        <h2>Live Camera</h2>
+
+        <div class="video-container">
+            <video id="video" autoplay playsinline muted></video>
+        </div>
+
+        <p class="status" id="status">
+            Camera is not started
+        </p>
+
+        <center>
+            <button class="start" id="startBtn">
+                Start Camera
+            </button>
+
+            <button class="stop" id="stopBtn">
+                Stop Camera
+            </button>
+        </center>
+    </div>
+
+    <div class="result-box">
+        <h2>Detection Result</h2>
+
+        <div class="expression">
+            <div class="emoji" id="emoji">😊</div>
+            <h3 id="expression">Waiting...</h3>
+
+            <p class="confidence">
+                Expression Score: <span id="score">0</span>%
+            </p>
+
+            <div class="bar-bg">
+                <div class="bar" id="bar"></div>
+            </div>
+        </div>
+
+        <h2>About Detection</h2>
+
+        <p class="info">
+            This application uses MediaPipe Face Landmarker
+            to analyze facial landmarks and blendshape scores.
+
+            <br><br>
+            It detects facial movements and estimates
+            expressions in real time using your webcam.
+
+            <br><br>
+            Processing is performed in your browser.
+        </p>
+    </div>
+
+</div>
+
+<footer>
+    AI Face Expression Detector | HTML CSS JavaScript & MediaPipe
+</footer>
+
+<script type="module">
+
+import {
+    FaceLandmarker,
+    FilesetResolver
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/vision_bundle.mjs";
+
+const video = document.getElementById("video");
+const statusText = document.getElementById("status");
+const expressionText = document.getElementById("expression");
+const emoji = document.getElementById("emoji");
+const scoreText = document.getElementById("score");
+const bar = document.getElementById("bar");
+
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+
+let faceLandmarker = null;
+let cameraStream = null;
+let running = false;
+let lastVideoTime = -1;
+
+// Load MediaPipe model
+async function loadModel() {
+
+    statusText.innerText = "Loading AI model...";
+
+    const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm"
+    );
+
+    faceLandmarker = await FaceLandmarker.createFromOptions(
+        vision,
+        {
+            baseOptions: {
+                modelAssetPath:
+                "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+                delegate: "GPU"
+            },
+            runningMode: "VIDEO",
+            numFaces: 1,
+            outputFaceBlendshapes: true
+        }
+    );
+}
+
+// Start webcam
+async function startCamera() {
+
+    try {
+
+        if (!faceLandmarker) {
+            await loadModel();
+        }
+
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+                facingMode: "user"
+            },
+            audio: false
+        });
+
+        video.srcObject = cameraStream;
+
+        await video.play();
+
+        running = true;
+
+        statusText.innerText = "Camera is running";
+        detectExpression();
+
+    } catch (error) {
+
+        console.error(error);
+
+        statusText.innerText =
+            "Error: Allow camera access and use HTTPS or localhost.";
+
+    }
+}
+
+// Detect expression
+function detectExpression() {
+
+    if (!running) return;
+
+    if (
+        video.readyState >= 2 &&
+        video.currentTime !== lastVideoTime
+    ) {
+
+        lastVideoTime = video.currentTime;
+
+        const results = faceLandmarker.detectForVideo(
+            video,
+            performance.now()
+        );
+
+        if (
+            results.faceBlendshapes &&
+            results.faceBlendshapes.length > 0
+        ) {
+
+            const categories =
+                results.faceBlendshapes[0].categories;
+
+            analyzeExpression(categories);
+
+        } else {
+
+            expressionText.innerText = "No Face Detected";
+            emoji.innerText = "🔍";
+            scoreText.innerText = "0";
+            bar.style.width = "0%";
+
+        }
+    }
+
+    requestAnimationFrame(detectExpression);
+}
+
+// Get blendshape score
+function getScore(categories, name) {
+
+    const item = categories.find(
+        category => category.categoryName === name
+    );
+
+    return item ? item.score : 0;
+}
+
+// Expression analysis
+function analyzeExpression(categories) {
+
+    const smile = (
+        getScore(categories, "mouthSmileLeft") +
+        getScore(categories, "mouthSmileRight")
+    ) / 2;
+
+    const frown = (
+        getScore(categories, "mouthFrownLeft") +
+        getScore(categories, "mouthFrownRight")
+    ) / 2;
+
+    const angry = (
+        getScore(categories, "browDownLeft") +
+        getScore(categories, "browDownRight")
+    ) / 2;
+
+    const surprised = (
+        getScore(categories, "eyeWideLeft") +
+        getScore(categories, "eyeWideRight") +
+        getScore(categories, "jawOpen")
+    ) / 3;
+
+    const sad = frown;
+
+    let result = "Neutral";
+    let icon = "😐";
+    let confidence = 0;
+
+    if (smile > 0.35) {
+
+        result = "Happy";
+        icon = "😊";
+        confidence = smile;
+
+    } else if (surprised > 0.35) {
+
+        result = "Surprised";
+        icon = "😲";
+        confidence = surprised;
+
+    } else if (angry > 0.35) {
+
+        result = "Angry";
+        icon = "😠";
+        confidence = angry;
+
+    } else if (sad > 0.30) {
+
+        result = "Sad";
+        icon = "😢";
+        confidence = sad;
+
+    } else {
+
+        result = "Neutral";
+        icon = "😐";
+        confidence = 1 - Math.max(
+            smile, frown, angry, surprised
+        );
+
+    }
+
+    const percentage = Math.min(
+        100,
+        Math.round(confidence * 100)
+    );
+
+    expressionText.innerText = result;
+    emoji.innerText = icon;
+    scoreText.innerText = percentage;
+    bar.style.width = percentage + "%";
+
+}
+
+// Stop webcam
+function stopCamera() {
+
+    running = false;
+
+    if (cameraStream) {
+
+        cameraStream.getTracks().forEach(
+            track => track.stop()
+        );
+
+        cameraStream = null;
+    }
+
+    video.srcObject = null;
+
+    statusText.innerText = "Camera stopped";
+    expressionText.innerText = "Waiting...";
+    emoji.innerText = "😊";
+    scoreText.innerText = "0";
+    bar.style.width = "0%";
+}
+
+startBtn.addEventListener("click", startCamera);
+stopBtn.addEventListener("click", stopCamera);
+
+</script>
+
+</body>
+</html>
+
